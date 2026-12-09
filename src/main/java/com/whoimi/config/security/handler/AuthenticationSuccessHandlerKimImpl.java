@@ -1,25 +1,21 @@
 package com.whoimi.config.security.handler;
 
-
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.Resource;
 import com.whoimi.common.ResultInfo;
 import com.whoimi.config.security.JwtTokenUtil;
 import com.whoimi.config.security.UserDetailsKimImpl;
+import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.io.buffer.DataBuffer;
-import org.springframework.core.io.buffer.DataBufferFactory;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.web.server.WebFilterExchange;
-import org.springframework.security.web.server.authentication.ServerAuthenticationSuccessHandler;
+import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -27,37 +23,32 @@ import java.nio.charset.StandardCharsets;
  * @since 2023-10-12
  **/
 @Component
-public class AuthenticationSuccessHandlerKimImpl implements ServerAuthenticationSuccessHandler {
+public class AuthenticationSuccessHandlerKimImpl implements AuthenticationSuccessHandler {
     private static final Logger log = LoggerFactory.getLogger(AuthenticationSuccessHandlerKimImpl.class);
+
     @Resource
     private JwtTokenUtil jwtTokenUtil;
-    @Resource
-    private ObjectMapper objectMapper;
 
+    @Resource
+    private JsonMapper jsonMapper;
 
     @Override
-    public Mono<Void> onAuthenticationSuccess(WebFilterExchange webFilterExchange, Authentication authentication) {
-        return Mono.defer(() -> Mono
-                .just(webFilterExchange.getExchange().getResponse())
-                .flatMap(response -> {
-                    DataBufferFactory dataBufferFactory = response.bufferFactory();
-                    UserDetailsKimImpl userDetails = (UserDetailsKimImpl) authentication.getDetails();
-                    String username = userDetails.getUsername();
+    public void onAuthenticationSuccess(HttpServletRequest request,
+                                        HttpServletResponse response,
+                                        Authentication authentication) throws IOException {
+        UserDetailsKimImpl userDetails = (UserDetailsKimImpl) authentication.getDetails();
+        String username = userDetails.getUsername();
 
-                    String bearer = jwtTokenUtil.generateToken(username, username, userDetails.getAuthorities());
-                    userDetails.eraseCredentials();
-                    userDetails.setBearer(bearer);
-                    DataBuffer dataBuffer;
-                    try {
-                        dataBuffer = dataBufferFactory.wrap(objectMapper.writeValueAsBytes(ResultInfo.ok(userDetails)));
-                    } catch (JsonProcessingException e) {
-                        log.error(e.getMessage(), e);
-                        return Mono.error(new RuntimeException(e));
-                    }
-                    response.getHeaders().set(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE);
-                    response.getHeaders().set(HttpHeaders.ACCEPT_CHARSET, StandardCharsets.UTF_8.toString());
-                    response.setStatusCode(HttpStatus.OK);
-                    return response.writeWith(Mono.just(dataBuffer));
-                }));
+        String bearer = jwtTokenUtil.generateToken(username, username, userDetails.getAuthorities());
+        userDetails.eraseCredentials();
+        userDetails.setBearer(bearer);
+
+        byte[] bytes = jsonMapper.writeValueAsBytes(ResultInfo.ok(userDetails));
+        response.setStatus(HttpStatus.OK.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
+        log.debug("authentication success: {}", username);
     }
 }

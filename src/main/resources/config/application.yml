@@ -6,8 +6,6 @@ server:
 spring:
   application:
     name: wiic-java-api
-  webflux:
-    base-path: /${spring.application.name}
   profiles:
     active: sit
   datasource:
@@ -25,7 +23,6 @@ spring:
     deserialization:
       FAIL_ON_UNKNOWN_PROPERTIES: false
     serialization:
-      write-dates-as-timestamps: false
       fail-on-empty-beans: false
   servlet:
     multipart:

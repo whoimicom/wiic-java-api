@@ -1,7 +1,5 @@
 package com.whoimi.config.aspectlog;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import org.aspectj.lang.JoinPoint;
@@ -17,6 +15,7 @@ import org.springframework.util.ObjectUtils;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -32,7 +31,7 @@ public class AspectLog {
     private final ThreadLocal<AspectLogRunner> SN_CONTEXT = new ThreadLocal<>();
 
     @Resource
-    ObjectMapper objectMapper;
+    private JsonMapper jsonMapper;
 
     /**
      * packageCut
@@ -99,11 +98,8 @@ public class AspectLog {
         if (aspectLogConfig.isPrintReqRunner()) {
             String valueAsString = "";
             if (aspectLogConfig.isPretty()) {
-                try {
-                    valueAsString = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(aspectLogReq);
-                } catch (JsonProcessingException e) {
-                    log.error(e.getMessage(), e);
-                }
+                valueAsString = jsonMapper.writerWithDefaultPrettyPrinter().writeValueAsString(aspectLogReq);
+
             } else {
                 valueAsString = aspectLogReq.toString();
             }
@@ -166,11 +162,7 @@ public class AspectLog {
         if (aspectLogConfig.isPrintResRunner()) {
             String valueAsString = "";
             if (aspectLogConfig.isPretty()) {
-                try {
-                    valueAsString = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(aspectLogRes);
-                } catch (JsonProcessingException e) {
-                    log.error(e.getMessage(), e);
-                }
+                valueAsString = jsonMapper.writerWithDefaultPrettyPrinter().writeValueAsString(aspectLogRes);
             } else {
                 valueAsString = aspectLogRes.toString();
             }
@@ -291,7 +283,7 @@ public class AspectLog {
 /*        String localAddr = request.getLocalAddr();
         int localPort = request.getLocalPort();
         return localAddr + ":" + localPort;*/
-        List<String> list = Arrays.asList("X-Forwarded-For",  "Proxy-Client-IP", "WL-Proxy-Client-IP", "HTTP_CLIENT_IP", "HTTP_X_FORWARDED_FOR", "X-Real-IP");
+        List<String> list = Arrays.asList("X-Forwarded-For", "Proxy-Client-IP", "WL-Proxy-Client-IP", "HTTP_CLIENT_IP", "HTTP_X_FORWARDED_FOR", "X-Real-IP");
         String ip = request.getHeader("x-forwarded-for");
         for (String string : list) {
             if (null == ip || ip.isEmpty() || "unknown".equalsIgnoreCase(ip)) {

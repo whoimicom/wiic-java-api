@@ -1,15 +1,11 @@
 package com.whoimi.config.security;
 
 import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
-import io.jsonwebtoken.impl.DefaultClaims;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.AuthorityUtils;
@@ -17,8 +13,8 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
 
+import javax.crypto.SecretKey;
 import java.io.Serializable;
-import java.security.Key;
 import java.util.*;
 import java.util.function.Function;
 
@@ -26,31 +22,21 @@ import java.util.function.Function;
  *
  */
 @Component
-public class JwtTokenUtil implements Serializable, InitializingBean {
+public class JwtTokenUtil implements Serializable {
     private static final Logger log = LoggerFactory.getLogger(JwtTokenUtil.class);
 
     public static final String AUTH_BEARER = "Bearer ";
     public static final String AUTH_USER_ID = "AUTH_USER_ID";
     public static final String AUTH_USERNAME = "AUTH_USERNAME";
     public static final String AUTH_AUTHORITIES = "AUTH_AUTHORITIES";
-    private Key key;
+    private final SecretKey key;
+    private final long expiration;
 
-//    public static SecretKey generalKeyByDecoders() {
-//        return Keys.hmacShaKeyFor(Decoders.BASE64.decode("cuAihCz53DZRjZwbsGcZJ2Ai6At+T142uphtJMsk7iQ="));
-//
-//    }
-
-    /**
-     * jwt base64EncodedSecretKey
-     */
-    @Value("${jwt.base64EncodedSecretKey}")
-    private String base64EncodedSecretKey;
-
-    /**
-     * jwt expiration time (s)
-     */
-    @Value("${jwt.expiration}")
-    private Long expiration;
+    public JwtTokenUtil(@Value("${jwt.base64EncodedSecretKey}") String base64EncodedSecretKey,
+                        @Value("${jwt.expiration}") long expiration) {
+        this.key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(base64EncodedSecretKey));
+        this.expiration = expiration;
+    }
 
 
     /**
@@ -65,18 +51,14 @@ public class JwtTokenUtil implements Serializable, InitializingBean {
      * @return token
      */
     public String generateToken(String id, String username, Collection<? extends GrantedAuthority> authorities) {
-        Claims claims = new DefaultClaims();
         Set<String> authorityListToSet = AuthorityUtils.authorityListToSet(authorities);
-//        claims.put(AUTH_AUTHORITIES, genAuthorities(authorities));
-        claims.put(AUTH_AUTHORITIES, authorityListToSet);
         return Jwts.builder()
-                .setClaims(claims)
-                .setId(id)
-                .setSubject(username)
-                .setIssuedAt(new Date(System.currentTimeMillis()))
-                .setExpiration(new Date(System.currentTimeMillis() + expiration * 1000))
-//                .signWith(key)
-                .signWith(key, SignatureAlgorithm.HS512)
+                .claim(AUTH_AUTHORITIES, authorityListToSet)
+                .id(id)
+                .subject(username)
+                .issuedAt(new Date(System.currentTimeMillis()))
+                .expiration(new Date(System.currentTimeMillis() + expiration * 1000))
+                .signWith(key, Jwts.SIG.HS512)
                 .compact();
     }
 
@@ -109,18 +91,15 @@ public class JwtTokenUtil implements Serializable, InitializingBean {
     }
 
     private <T> T getClaimsFromToken(String token, Function<Claims, T> claimsResolver) {
-//        Jws<Claims> claimsJws1 = Jwts.parser().setSigningKey(base64EncodedSecretKey).parseClaimsJws(token);
-        Jws<Claims> claimsJws = Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(token);
-//        Object scope = claimsJws.getBody().get("scope");
-        Object authorities = claimsJws.getBody().get(AUTH_AUTHORITIES);
-        Claims claims = claimsJws.getBody();
+        Claims claims = parseClaims(token);
+        Object authorities = claims.get(AUTH_AUTHORITIES);
 
         String id = claims.getId();
         String subject = claims.getSubject();
         String issuer = claims.getIssuer();
         Date expiration = claims.getExpiration();
         Date notBefore = claims.getNotBefore();
-        String audience = claims.getAudience();
+        String audience = claims.getAudience().toString();
         Date issuedAt = claims.getIssuedAt();
         log.debug(" authorities:{},id:{} Subject:{} Issuer:{} Expiration:{} getNotBefore:{} getAudience:{} getIssuedAt:{} "
                 , authorities, id, subject, issuer, expiration, notBefore, audience, issuedAt);
@@ -128,9 +107,7 @@ public class JwtTokenUtil implements Serializable, InitializingBean {
     }
 
     public Claims getClaimsFromToken(String token) {
-        Jws<Claims> claimsJws = Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(token);
-        return claimsJws.getBody();
-
+        return parseClaims(token);
     }
 
     /**
@@ -148,21 +125,16 @@ public class JwtTokenUtil implements Serializable, InitializingBean {
     }
 
     private Claims getTokenBody(String token) {
-        return Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(token)
-                .getBody();
+        return parseClaims(token);
     }
 
-    /**
-     * check if the token has expired
-     *
-     * @param token token
-     * @return isTokenExpired
-     */
-    private Boolean isTokenExpired(String token) {
-        final Date expiration = getExpirationDateFromToken(token);
-        return expiration.before(new Date());
+    private Claims parseClaims(String token) {
+        return Jwts.parser()
+                .verifyWith(key)
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
     }
-
 
     /**
      * validate token
@@ -172,8 +144,8 @@ public class JwtTokenUtil implements Serializable, InitializingBean {
      * @return result
      */
     public Boolean validateToken(String token, String username) {
-        final String tokenUsername = getUsernameFromToken(token);
-        return (tokenUsername.equals(username) && !isTokenExpired(token));
+        Claims claims = parseClaims(token);
+        return username.equals(claims.getSubject()) && claims.getExpiration().after(new Date());
     }
 
     public List<GrantedAuthority> genAuthorities(Collection<? extends GrantedAuthority> authorities) {
@@ -183,12 +155,5 @@ public class JwtTokenUtil implements Serializable, InitializingBean {
             list.add(new SimpleGrantedAuthority(authority.getAuthority()));
         }
         return list;
-    }
-
-
-    @Override
-    public void afterPropertiesSet() {
-        byte[] keyBytes = Decoders.BASE64.decode(base64EncodedSecretKey);
-        this.key = Keys.hmacShaKeyFor(keyBytes);
     }
 }

@@ -1,53 +1,46 @@
 package com.whoimi.config.security.handler;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.Resource;
 import com.whoimi.common.ResultInfo;
+import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.io.buffer.DataBuffer;
-import org.springframework.core.io.buffer.DataBufferFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
+import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ServerWebExchange;
-import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
-import java.nio.charset.Charset;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 /**
  * @author whoimi
  * @since 2023-10-12
  **/
 @Component
-public class AccessDeniedHandlerKimImpl implements ServerAccessDeniedHandler {
+public class AccessDeniedHandlerKimImpl implements AccessDeniedHandler {
     private static final Logger log = LoggerFactory.getLogger(AccessDeniedHandlerKimImpl.class);
+
     @Resource
-    private ObjectMapper objectMapper;
+    private JsonMapper jsonMapper;
 
     @Override
-    public Mono<Void> handle(ServerWebExchange exchange, AccessDeniedException denied) {
+    public void handle(HttpServletRequest request,
+                       HttpServletResponse response,
+                       AccessDeniedException accessDeniedException) throws IOException {
+        log.debug("access denied", accessDeniedException);
 
-        return Mono
-                .defer(() -> Mono.just(exchange.getResponse()))
-                .flatMap(response -> {
-                    HttpStatus statusCode = HttpStatus.FORBIDDEN;
-                    response.setStatusCode(statusCode);
-                    response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-                    DataBufferFactory dataBufferFactory = response.bufferFactory();
-                    String result;
-                    try {
-                        result = objectMapper.writeValueAsString(ResultInfo.fail(statusCode.value(), "AccessDeniedException"));
-                    } catch (JsonProcessingException e) {
-                        log.error(e.getMessage(), e);
-                        return Mono.error(new RuntimeException(e));
-                    }
-                    DataBuffer buffer = dataBufferFactory.wrap(result.getBytes(
-                            Charset.defaultCharset()));
-                    return response.writeWith(Mono.just(buffer));
-                });
+        HttpStatus status = HttpStatus.FORBIDDEN;
+        String body = jsonMapper.writeValueAsString(ResultInfo.fail(status.value(), "AccessDeniedException"));
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+
+        response.setStatus(status.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
     }
 }

@@ -1,11 +1,8 @@
 package com.whoimi.utils;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
 import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
 
 import javax.net.ssl.*;
 import java.io.*;
@@ -34,16 +31,17 @@ public class HttpKimUtils {
     private static final int CONNECT_TIMEOUT = 15000;
     private static final int READ_TIMEOUT = 15000;
     private static HttpKimUtils instance;
-    private static ObjectMapper mapper;
+    private static JsonMapper jsonMapper;
 
 
     public static HttpKimUtils getInstance() {
         if (instance == null) {
-            mapper = new ObjectMapper()
-                    .registerModule(new ParameterNamesModule())
-                    .registerModule(new Jdk8Module())
-                    .registerModule(new JavaTimeModule());
-            return new HttpKimUtils();
+            synchronized (HttpKimUtils.class) {
+                if (instance == null) {
+                    jsonMapper = JsonMapper.builder().build();
+                    instance = new HttpKimUtils();
+                }
+            }
         }
         return instance;
     }
@@ -318,7 +316,7 @@ public class HttpKimUtils {
                     stringObjectHashMap.put("responseCode", responseCode);
                     stringObjectHashMap.put("responseMessage", responseMessage);
                     stringObjectHashMap.put("errorStream", getStreamAsString(errorStream));
-                    stringBuilder.append(mapper.writeValueAsString(stringObjectHashMap));
+                    stringBuilder.append(jsonMapper.writeValueAsString(stringObjectHashMap));
                 }
             }
         }

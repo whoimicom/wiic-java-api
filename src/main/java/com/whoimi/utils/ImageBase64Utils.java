@@ -1,6 +1,7 @@
 package com.whoimi.utils;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -80,8 +81,8 @@ public class ImageBase64Utils {
         String[] image = {"static/image"};
         map.put("key", image);
         map.put("value", value);
-        ObjectMapper objectMapper = new ObjectMapper();
-        String string = HttpKimUtils.getInstance().postJson("http://hw.5dhj.com:9998/ocr/prediction", objectMapper.writeValueAsString(map));
+        JsonMapper jsonMapper = JsonMapper.builder().build();
+        String string = HttpKimUtils.getInstance().postJson("http://hw.5dhj.com:9998/ocr/prediction", jsonMapper.writeValueAsString(map));
         System.out.println(string);
     }
 }

@@ -1,21 +1,28 @@
 package com.whoimi.config.security;
 
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextImpl;
-import org.springframework.security.web.server.context.ServerSecurityContextRepository;
+import org.springframework.security.web.context.HttpRequestResponseHolder;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ServerWebExchange;
-import reactor.core.publisher.Mono;
 
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.LinkedHashSet;
 import java.util.List;
-
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * 从 token 中提取用户凭证
@@ -24,65 +31,106 @@ import java.util.List;
  * @since 2023-10-12
  **/
 @Component
-public class SecurityContextRepositoryKimImpl implements ServerSecurityContextRepository {
+public class SecurityContextRepositoryKimImpl implements SecurityContextRepository {
     private static final Logger log = LoggerFactory.getLogger(SecurityContextRepositoryKimImpl.class);
+
     @Resource
     private AuthenticationManagerKimImpl authenticationManager;
 
     @Resource
     private JwtTokenUtil jwtTokenUtil;
 
-
     @Override
-    public Mono<Void> save(ServerWebExchange exchange, SecurityContext context) {
-        return Mono.empty();
+    public boolean containsContext(HttpServletRequest request) {
+        return hasBearerToken(request);
     }
 
     @Override
-    public Mono<SecurityContext> load(ServerWebExchange exchange) {
+    @SuppressWarnings("deprecation")
+    public SecurityContext loadContext(HttpRequestResponseHolder holder) {
+        HttpServletRequest request = holder.getRequest();
+        SecurityContext context = new SecurityContextImpl();
 
-        log.debug("{}", exchange.toString());
-
-        HttpHeaders httpHeaders = exchange.getRequest().getHeaders();
-        String authorization = httpHeaders.getFirst(HttpHeaders.AUTHORIZATION);
-        if (authorization == null || authorization.isEmpty()) {
-            return Mono.empty();
+        String authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
+        if (!hasBearerToken(request)) {
+            holder.setRequest(new SecurityRequestWrapper(request, null, null, null));
+            return context;
         }
 
         String token = authorization.substring(JwtTokenUtil.AUTH_BEARER.length());
-        log.info("token: {}", token);
         if (token.isEmpty()) {
-            return Mono.empty();
+            holder.setRequest(new SecurityRequestWrapper(request, null, null, null));
+            return context;
         }
 
         String username = jwtTokenUtil.getUsernameFromToken(token);
         jwtTokenUtil.validateToken(token, username);
         String userId = jwtTokenUtil.getIdFromToken(token);
-        List<GrantedAuthority> authentication = jwtTokenUtil.getAuthentication(token);
+        List<GrantedAuthority> authorities = jwtTokenUtil.getAuthentication(token);
+        log.debug("token: {}", token);
 
+        UsernamePasswordAuthenticationToken authRequest =
+                new UsernamePasswordAuthenticationToken(username, null, authorities);
+        Authentication authentication = authenticationManager.authenticate(authRequest);
+        context.setAuthentication(authentication);
 
-        // 构建用户令牌
-//        MyUserDetails myUserDetails = new MyUserDetails();
-//        myUserDetails.setId(userId);
-//        myUserDetails.setUsername(username);
-//        myUserDetails.setRoleList(list);
+        holder.setRequest(new SecurityRequestWrapper(request, userId, username, authorization));
+        return context;
+    }
 
+    @Override
+    public void saveContext(SecurityContext context, HttpServletRequest request, HttpServletResponse response) {
+    }
 
-        // 构建 Security 的认证凭据
-        UsernamePasswordAuthenticationToken usernamePasswordAuthenticationToken = new UsernamePasswordAuthenticationToken(username, null, authentication);
-        log.debug("从 token 中解析出的用户信息：{}", usernamePasswordAuthenticationToken);
+    private boolean hasBearerToken(HttpServletRequest request) {
+        String authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
+        return authorization != null
+                && !authorization.isEmpty()
+                && authorization.startsWith(JwtTokenUtil.AUTH_BEARER);
+    }
 
-        // remove Token
-        ServerHttpRequest request = exchange.getRequest().mutate()
-                .header(JwtTokenUtil.AUTH_USER_ID, userId)
-                .header(JwtTokenUtil.AUTH_USERNAME, username)
-                .header(JwtTokenUtil.AUTH_AUTHORITIES, authorization)
-                .headers(headers -> headers.remove(HttpHeaders.AUTHORIZATION))
-                .build();
-        exchange.mutate().request(request).build();
-//        SecurityContextHolder.getContext().setAuthentication(usernamePasswordAuthenticationToken);
-        return authenticationManager
-                .authenticate(usernamePasswordAuthenticationToken)
-                .map(SecurityContextImpl::new);
+    private static final class SecurityRequestWrapper extends HttpServletRequestWrapper {
+        private final Map<String, String> securityHeaders = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
+        private SecurityRequestWrapper(HttpServletRequest request, String userId, String username, String authorization) {
+            super(request);
+            if (userId != null) {
+                securityHeaders.put(JwtTokenUtil.AUTH_USER_ID, userId);
+            }
+            if (username != null) {
+                securityHeaders.put(JwtTokenUtil.AUTH_USERNAME, username);
+            }
+            if (authorization != null) {
+                securityHeaders.put(JwtTokenUtil.AUTH_AUTHORITIES, authorization);
+            }
+        }
+
+        @Override
+        public String getHeader(String name) {
+            if (HttpHeaders.AUTHORIZATION.equalsIgnoreCase(name)) {
+                return null;
+            }
+            String value = securityHeaders.get(name);
+            return value == null ? super.getHeader(name) : value;
+        }
+
+        @Override
+        public Enumeration<String> getHeaders(String name) {
+            if (HttpHeaders.AUTHORIZATION.equalsIgnoreCase(name)) {
+                return Collections.emptyEnumeration();
+            }
+            if (securityHeaders.containsKey(name)) {
+                return Collections.enumeration(List.of(securityHeaders.get(name)));
+            }
+            return super.getHeaders(name);
+        }
+
+        @Override
+        public Enumeration<String> getHeaderNames() {
+            Set<String> names = new LinkedHashSet<>(Collections.list(super.getHeaderNames()));
+            names.removeIf(HttpHeaders.AUTHORIZATION::equalsIgnoreCase);
+            names.addAll(securityHeaders.keySet());
+            return Collections.enumeration(names);
+        }
     }
 }
